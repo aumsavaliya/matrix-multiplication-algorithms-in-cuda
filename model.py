@@ -119,8 +119,38 @@ void launch_matmul_tiled(const float* A, const float* B, float* C, int M, int N,
     matmul_tiled_kernel<<<grid, block>>>(A, B, C, M, N, K);
 }
 
-# Step 7 - matmul_tiled_1d_kernel (not yet solved)
-# TODO: implement
+# Step 7 - matmul_tiled_1d_kernel
+#include <cuda_runtime.h>
+
+constexpr int R1_BM = 64, R1_BN = 64, R1_BK = 8, R1_TM = 8;
+
+__global__ void matmul_tiled_1d_kernel(const float* A, const float* B, float* C, int M, int N, int K) {
+    __shared__ float As[R1_BM][R1_BK], Bs[R1_BK][R1_BN];
+    int tid=threadIdx.x, x=tid%64, y=(tid/64)*8;
+    int m0=blockIdx.y*64, n=blockIdx.x*64+x;
+    int a=tid/8, b=tid%8;
+    float acc[8]={};
+    for(int k=0;k<K;k+=8){
+        As[a][b] = (m0+a<M && k+b<K) ? A[(m0+a)*K+k+b] : 0.f;
+        Bs[tid/64][x] = (k+tid/64<K && n<N) ? B[(k+tid/64)*N+n] : 0.f;
+        __syncthreads();
+        #pragma unroll
+        for(int t=0;t<8;++t){
+            float bv=Bs[t][x];
+            #pragma unroll
+            for(int i=0;i<8;++i) acc[i]+=As[y+i][t]*bv;
+        }
+        __syncthreads();
+    }
+    for(int i=0;i<8;++i)
+        if(m0+y+i<M && n<N) C[(m0+y+i)*N+n]=acc[i];
+}
+
+void launch_matmul_tiled_1d(const float* A, const float* B, float* C, int M, int N, int K) {
+    dim3 block(512, 1);
+    dim3 grid((N+63)/64, (M+63)/64);
+    matmul_tiled_1d_kernel<<<grid, block>>>(A, B, C, M, N, K);
+}
 
 # Step 8 - matmul_tiled_2d_kernel (not yet solved)
 # TODO: implement
