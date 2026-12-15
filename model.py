@@ -196,8 +196,55 @@ void launch_matmul_tiled_2d(const float* A, const float* B, float* C, int M, int
     matmul_tiled_2d_kernel<<<grid, block>>>(A, B, C, M, N, K);
 }
 
-# Step 9 - matmul_vectorized_kernel (not yet solved)
-# TODO: implement
+# Step 9 - matmul_vectorized_kernel
+#include <cuda_runtime.h>
+
+constexpr int V_BM = 64, V_BN = 64, V_BK = 8, V_TM = 4, V_TN = 4;
+
+__global__ void matmul_vectorized_kernel(const float* A, const float* B, float* C, int M, int N, int K) {
+    __shared__ __align__(16) float As[V_BK*V_BM];
+    __shared__ __align__(16) float Bs[V_BK*V_BN];
+    int tid=threadIdx.x, y=(tid/16)*4, x=(tid%16)*4;
+    int m=blockIdx.y*64, n=blockIdx.x*64;
+    float acc[4][4]={};
+    for(int k=0;k<K;k+=8){
+        if(tid<128){
+            int r=tid/2, c=(tid%2)*4;
+            float4 a=make_float4(0,0,0,0);
+            if(m+r<M && k+c+3<K)
+                a=*reinterpret_cast<const float4*>(A+(m+r)*K+k+c);
+            As[c*64+r]=a.x; As[(c+1)*64+r]=a.y;
+            As[(c+2)*64+r]=a.z; As[(c+3)*64+r]=a.w;
+            r=tid/16; c=(tid%16)*4;
+            float4 b=make_float4(0,0,0,0);
+            if(k+r<K && n+c+3<N)
+                b=*reinterpret_cast<const float4*>(B+(k+r)*N+n+c);
+            *reinterpret_cast<float4*>(Bs+r*64+c)=b;
+        }
+        __syncthreads();
+        #pragma unroll
+        for(int t=0;t<8;++t){
+            float4 b=*reinterpret_cast<float4*>(Bs+t*64+x);
+            #pragma unroll
+            for(int i=0;i<4;++i){
+                float a=As[t*64+y+i];
+                acc[i][0]+=a*b.x; acc[i][1]+=a*b.y;
+                acc[i][2]+=a*b.z; acc[i][3]+=a*b.w;
+            }
+        }
+        __syncthreads();
+    }
+    for(int i=0;i<4;++i){
+        if(m+y+i<M && n+x+3<N)
+            *reinterpret_cast<float4*>(C+(m+y+i)*N+n+x)=make_float4(acc[i][0],acc[i][1],acc[i][2],acc[i][3]);
+    }
+}
+
+void launch_matmul_vectorized(const float* A, const float* B, float* C, int M, int N, int K) {
+    dim3 block(256, 1);
+    dim3 grid((N+63)/64, (M+63)/64);
+    matmul_vectorized_kernel<<<grid, block>>>(A, B, C, M, N, K);
+}
 
 # Step 10 - matmul_double_buffered_kernel (not yet solved)
 # TODO: implement
