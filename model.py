@@ -152,8 +152,49 @@ void launch_matmul_tiled_1d(const float* A, const float* B, float* C, int M, int
     matmul_tiled_1d_kernel<<<grid, block>>>(A, B, C, M, N, K);
 }
 
-# Step 8 - matmul_tiled_2d_kernel (not yet solved)
-# TODO: implement
+# Step 8 - matmul_tiled_2d_kernel
+#include <cuda_runtime.h>
+
+constexpr int R2_BM = 64, R2_BN = 64, R2_BK = 8, R2_TM = 4, R2_TN = 4;
+
+__global__ void matmul_tiled_2d_kernel(const float* A, const float* B, float* C, int M, int N, int K) {
+    __shared__ float As[64][8], Bs[8][64];
+    int tid=threadIdx.x, y=(tid/16)*4, x=(tid%16)*4;
+    int m=blockIdx.y*64, n=blockIdx.x*64;
+    float acc[4][4]={};
+    for(int k=0;k<K;k+=8){
+        for(int idx=tid;idx<512;idx+=256){
+            int a=idx/8, b=idx%8, u=idx/64, v=idx%64;
+            As[a][b]=m+a<M && k+b<K ? A[(m+a)*K+k+b] : 0.f;
+            Bs[u][v]=k+u<K && n+v<N ? B[(k+u)*N+n+v] : 0.f;
+        }
+        __syncthreads();
+        #pragma unroll
+        for(int t=0;t<8;++t){
+            float ra[4], rb[4];
+            #pragma unroll
+            for(int i=0;i<4;++i){
+                ra[i]=As[y+i][t];
+                rb[i]=Bs[t][x+i];
+            }
+            #pragma unroll
+            for(int i=0;i<4;++i){
+                #pragma unroll
+                for(int j=0;j<4;++j) acc[i][j]+=ra[i]*rb[j];
+            }
+        }
+        __syncthreads();
+    }
+    for(int i=0;i<4;++i)
+        for(int j=0;j<4;++j)
+            if(m+y+i<M && n+x+j<N) C[(m+y+i)*N+n+x+j]=acc[i][j];
+}
+
+void launch_matmul_tiled_2d(const float* A, const float* B, float* C, int M, int N, int K) {
+    dim3 block(256, 1);
+    dim3 grid((N+63)/64, (M+63)/64);
+    matmul_tiled_2d_kernel<<<grid, block>>>(A, B, C, M, N, K);
+}
 
 # Step 9 - matmul_vectorized_kernel (not yet solved)
 # TODO: implement
