@@ -91,8 +91,33 @@ double matmul_gflops(int M, int N, int K, float ms) {
     return 2.0 * M * N * K / (ms * 1.0e6);
 }
 
-# Step 6 - matmul_tiled_kernel (not yet solved)
-# TODO: implement
+# Step 6 - matmul_tiled_kernel
+#include <cuda_runtime.h>
+
+constexpr int TILE_SMEM = 16;
+
+__global__ void matmul_tiled_kernel(const float* A, const float* B, float* C, int M, int N, int K) {
+    constexpr int T = TILE_SMEM;
+    __shared__ float As[T][T], Bs[T][T];
+    int x=threadIdx.x, y=threadIdx.y;
+    int m=blockIdx.y*T+y, n=blockIdx.x*T+x;
+    float acc=0.f;
+    for (int k=0; k<K; k+=T) {
+        As[y][x] = m<M && k+x<K ? A[m*K+k+x] : 0.f;
+        Bs[y][x] = k+y<K && n<N ? B[(k+y)*N+n] : 0.f;
+        __syncthreads();
+        #pragma unroll
+        for(int j=0; j<T; ++j) acc += As[y][j]*Bs[j][x];
+        __syncthreads();
+    }
+    if(m<M && n<N) C[m*N+n]=acc;
+}
+
+void launch_matmul_tiled(const float* A, const float* B, float* C, int M, int N, int K) {
+    dim3 block(16, 16);
+    dim3 grid((N+15)/16, (M+15)/16);
+    matmul_tiled_kernel<<<grid, block>>>(A, B, C, M, N, K);
+}
 
 # Step 7 - matmul_tiled_1d_kernel (not yet solved)
 # TODO: implement
