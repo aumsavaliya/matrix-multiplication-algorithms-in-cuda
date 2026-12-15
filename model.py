@@ -64,8 +64,32 @@ void launch_matmul_coalesced(const float* A, const float* B, float* C, int M, in
     matmul_coalesced_kernel<<<grid, block>>>(A, B, C, M, N, K);
 }
 
-# Step 5 - time_launch_ms (not yet solved)
-# TODO: implement
+# Step 5 - time_launch_ms
+#include <cuda_runtime.h>
+
+typedef void (*matmul_launch_fn)(const float*, const float*, float*, int, int, int);
+
+float time_launch_ms(matmul_launch_fn launch, const float* dA, const float* dB, float* dC, int M, int N, int K, int iters) {
+    if (iters <= 0) return 0.f;
+    launch(dA, dB, dC, M, N, K);
+    cudaDeviceSynchronize();
+    cudaEvent_t start, stop;
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+    cudaEventRecord(start);
+    for (int i=0; i<iters; ++i) launch(dA, dB, dC, M, N, K);
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+    float ms = 0.f;
+    cudaEventElapsedTime(&ms, start, stop);
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+    return ms / iters;
+}
+
+double matmul_gflops(int M, int N, int K, float ms) {
+    return 2.0 * M * N * K / (ms * 1.0e6);
+}
 
 # Step 6 - matmul_tiled_kernel (not yet solved)
 # TODO: implement
