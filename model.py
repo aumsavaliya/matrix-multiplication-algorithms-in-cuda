@@ -342,8 +342,37 @@ void launch_matmul_nt(const float* A, const float* B, float* C, int M, int N, in
     matmul_nt_kernel<<<grid, block>>>(A, B, C, M, N, K);
 }
 
-# Step 12 - matmul_batched_kernel (not yet solved)
-# TODO: implement
+# Step 12 - matmul_batched_kernel
+#include <cuda_runtime.h>
+
+constexpr int TILE_BATCH = 16;
+
+__global__ void matmul_batched_kernel(const float* A, const float* B, float* C, int M, int N, int K) {
+    size_t batch=blockIdx.z;
+    A += batch*M*K;
+    B += batch*K*N;
+    C += batch*M*N;
+    constexpr int T = TILE_BATCH;
+    __shared__ float As[T][T], Bs[T][T];
+    int x=threadIdx.x, y=threadIdx.y;
+    int m=blockIdx.y*T+y, n=blockIdx.x*T+x;
+    float acc=0.f;
+    for (int k=0; k<K; k+=T) {
+        As[y][x] = m<M && k+x<K ? A[m*K+k+x] : 0.f;
+        Bs[y][x] = k+y<K && n<N ? B[(k+y)*N+n] : 0.f;
+        __syncthreads();
+        #pragma unroll
+        for(int j=0; j<T; ++j) acc += As[y][j]*Bs[j][x];
+        __syncthreads();
+    }
+    if(m<M && n<N) C[m*N+n]=acc;
+}
+
+void launch_matmul_batched(const float* A, const float* B, float* C, int M, int N, int K, int batch) {
+    dim3 block(16, 16);
+    dim3 grid((N+15)/16, (M+15)/16, batch);
+    matmul_batched_kernel<<<grid, block>>>(A, B, C, M, N, K);
+}
 
 # Step 13 - matmul_splitk_kernel (not yet solved)
 # TODO: implement
