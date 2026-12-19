@@ -451,8 +451,22 @@ void launch_matmul_bias_relu(const float* A, const float* B, const float* bias, 
     matmul_bias_relu_kernel<<<grid, dim3(16,16)>>>(A,B,bias,C,M,N,K);
 }
 
-# Step 16 - matrix_addsub_kernel (not yet solved)
-# TODO: implement
+# Step 16 - matrix_addsub_kernel
+#include <cuda_runtime.h>
+
+__global__ void matrix_addsub_kernel(const float* X, int ldx, const float* Y, int ldy, float* Z, int ldz, int rows, int cols, float sign) {
+    int r=blockIdx.y*16+threadIdx.y;
+    int c=blockIdx.x*16+threadIdx.x;
+    if (r >= rows || c >= cols) return;
+    float value=X[r*ldx+c];
+    if (sign != 0.f) value += sign*Y[r*ldy+c];
+    Z[r*ldz+c]=value;
+}
+
+void launch_matrix_addsub(const float* X, int ldx, const float* Y, int ldy, float* Z, int ldz, int rows, int cols, float sign) {
+    dim3 grid((cols+15)/16, (rows+15)/16);
+    matrix_addsub_kernel<<<grid,dim3(16,16)>>>(X,ldx,Y,ldy,Z,ldz,rows,cols,sign);
+}
 
 # Step 17 - strassen_one_level (not yet solved)
 # TODO: implement
