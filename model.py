@@ -530,8 +530,32 @@ void launch_csr_spmm(const int* row_ptr, const int* col_idx, const float* vals, 
     csr_spmm_kernel<<<grid,dim3(16,16)>>>(row_ptr,col_idx,vals,B,C,M,N);
 }
 
-# Step 19 - matmul_lower_triangular_kernel (not yet solved)
-# TODO: implement
+# Step 19 - matmul_lower_triangular_kernel
+#include <cuda_runtime.h>
+
+constexpr int TILE_TRI = 16;
+
+__global__ void matmul_lower_triangular_kernel(const float* A, const float* B, float* C, int M, int N) {
+    constexpr int T = TILE_TRI;
+    __shared__ float As[T][T], Bs[T][T];
+    int x=threadIdx.x, y=threadIdx.y;
+    int m=blockIdx.y*T+y, n=blockIdx.x*T+x;
+    float acc=0.f;
+    for (int k=0; k<=int(blockIdx.y)*T; k+=T) {
+        As[y][x] = m<M && k+x<=m ? A[m*M+k+x] : 0.f;
+        Bs[y][x] = k+y<M && n<N ? B[(k+y)*N+n] : 0.f;
+        __syncthreads();
+        #pragma unroll
+        for(int j=0; j<T; ++j) acc += As[y][j]*Bs[j][x];
+        __syncthreads();
+    }
+    if(m<M && n<N) C[m*N+n]=acc;
+}
+
+void launch_matmul_lower_triangular(const float* A, const float* B, float* C, int M, int N) {
+    dim3 grid((N+15)/16,(M+15)/16);
+    matmul_lower_triangular_kernel<<<grid,dim3(16,16)>>>(A,B,C,M,N);
+}
 
 # Step 20 - matmul_dispatch (not yet solved)
 # TODO: implement
