@@ -512,8 +512,23 @@ void strassen_one_level(const float* A, const float* B, float* C, int n) {
     cudaFree(pool);
 }
 
-# Step 18 - csr_spmm_kernel (not yet solved)
-# TODO: implement
+# Step 18 - csr_spmm_kernel
+#include <cuda_runtime.h>
+
+__global__ void csr_spmm_kernel(const int* row_ptr, const int* col_idx, const float* vals, const float* B, float* C, int M, int N) {
+    int m=blockIdx.y*blockDim.y+threadIdx.y;
+    int n=blockIdx.x*blockDim.x+threadIdx.x;
+    if(m>=M || n>=N) return;
+    float sum=0.f;
+    for(int j=row_ptr[m]; j<row_ptr[m+1]; ++j)
+        sum+=vals[j]*B[size_t(col_idx[j])*N+n];
+    C[size_t(m)*N+n]=sum;
+}
+
+void launch_csr_spmm(const int* row_ptr, const int* col_idx, const float* vals, const float* B, float* C, int M, int N) {
+    dim3 grid((N+15)/16,(M+15)/16);
+    csr_spmm_kernel<<<grid,dim3(16,16)>>>(row_ptr,col_idx,vals,B,C,M,N);
+}
 
 # Step 19 - matmul_lower_triangular_kernel (not yet solved)
 # TODO: implement
