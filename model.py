@@ -374,11 +374,55 @@ void launch_matmul_batched(const float* A, const float* B, float* C, int M, int 
     matmul_batched_kernel<<<grid, block>>>(A, B, C, M, N, K);
 }
 
-# Step 13 - matmul_splitk_kernel (not yet solved)
-# TODO: implement
+# Step 13 - matmul_splitk_kernel
+#include <cuda_runtime.h>
 
-# Step 14 - gemv_kernel (not yet solved)
-# TODO: implement
+constexpr int TILE_SPLITK = 16;
+
+__global__ void matmul_splitk_kernel(const float* A, const float* B, float* C, int M, int N, int K, int k_per_split) {
+    int first=blockIdx.z*k_per_split;
+    int stop=min(K, first+k_per_split);
+    constexpr int T = TILE_SPLITK;
+    __shared__ float As[T][T], Bs[T][T];
+    int x=threadIdx.x, y=threadIdx.y;
+    int m=blockIdx.y*T+y, n=blockIdx.x*T+x;
+    float acc=0.f;
+    for (int k=first; k<stop; k+=T) {
+        As[y][x] = m<M && k+x<stop ? A[m*K+k+x] : 0.f;
+        Bs[y][x] = k+y<K && n<N ? B[(k+y)*N+n] : 0.f;
+        __syncthreads();
+        #pragma unroll
+        for(int j=0; j<T; ++j) acc += As[y][j]*Bs[j][x];
+        __syncthreads();
+    }
+    if(m<M && n<N) atomicAdd(C+m*N+n,acc);
+}
+
+void launch_matmul_splitk(const float* A, const float* B, float* C, int M, int N, int K, int splits) {
+    cudaMemset(C,0,size_t(M)*N*sizeof(float));
+    int k_per_split=(K+splits-1)/splits;
+    dim3 grid((N+15)/16,(M+15)/16,splits);
+    matmul_splitk_kernel<<<grid,dim3(16,16)>>>(A,B,C,M,N,K,k_per_split);
+}
+
+# Step 14 - gemv_kernel
+#include <cuda_runtime.h>
+
+__global__ void gemv_kernel(const float* A, const float* x, float* y, int M, int K) {
+    const int row = blockIdx.x * 4 + threadIdx.x / 32;
+    const int lane = threadIdx.x % 32;
+    if (row >= M) return;
+    float sum = 0.f;
+    for (int k = lane; k < K; k += 32)
+        sum += A[size_t(row)*K+k] * x[k];
+    for (int offset = 16; offset > 0; offset /= 2)
+        sum += __shfl_xor_sync(0xffffffffu, sum, offset);
+    if (lane == 0) y[row] = sum;
+}
+
+void launch_gemv(const float* A, const float* x, float* y, int M, int K) {
+    if (M > 0) gemv_kernel<<<(M+3)/4,128>>>(A,x,y,M,K);
+}
 
 # Step 15 - matmul_bias_relu_kernel (not yet solved)
 # TODO: implement
