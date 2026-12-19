@@ -468,8 +468,49 @@ void launch_matrix_addsub(const float* X, int ldx, const float* Y, int ldy, floa
     matrix_addsub_kernel<<<grid,dim3(16,16)>>>(X,ldx,Y,ldy,Z,ldz,rows,cols,sign);
 }
 
-# Step 17 - strassen_one_level (not yet solved)
-# TODO: implement
+# Step 17 - strassen_one_level
+#include <cuda_runtime.h>
+
+void strassen_one_level(const float* A, const float* B, float* C, int n) {
+    if (n <= 0) return;
+    if (n % 2) { launch_matmul_tiled(A,B,C,n,n,n); return; }
+    int h=n/2;
+    size_t count=size_t(h)*h, bottom=size_t(h)*n;
+    const float *a11=A, *a12=A+h, *a21=A+bottom, *a22=a21+h;
+    const float *b11=B, *b12=B+h, *b21=B+bottom, *b22=b21+h;
+    float *c11=C, *c12=C+h, *c21=C+bottom, *c22=c21+h;
+    float* pool=nullptr;
+    if (cudaMalloc(&pool,9*count*sizeof(float))!=cudaSuccess) {
+        launch_matmul_tiled(A,B,C,n,n,n);
+        return;
+    }
+    float *s1=pool, *s2=pool+count, *p[8];
+    for(int i=1;i<=7;++i) p[i]=pool+(i+1)*count;
+    // Copy or combine strided quadrants into compact inputs before each GEMM.
+    auto product = [&](int i,const float* a,const float* b,float sa,
+                       const float* c,const float* d,float sb) {
+        launch_matrix_addsub(a,n,b,n,s1,h,h,h,sa);
+        launch_matrix_addsub(c,n,d,n,s2,h,h,h,sb);
+        launch_matmul_tiled(s1,s2,p[i],h,h,h);
+    };
+    product(1,a11,a22, 1,b11,b22, 1);
+    product(2,a21,a22, 1,b11,b11, 0);
+    product(3,a11,a11, 0,b12,b22,-1);
+    product(4,a22,a22, 0,b21,b11,-1);
+    product(5,a11,a12, 1,b22,b22, 0);
+    product(6,a21,a11,-1,b11,b12, 1);
+    product(7,a12,a22,-1,b21,b22, 1);
+    // C quadrants retain the original leading dimension n.
+    launch_matrix_addsub(p[1],h,p[4],h,c11,n,h,h, 1);
+    launch_matrix_addsub(c11,n,p[5],h,c11,n,h,h,-1);
+    launch_matrix_addsub(c11,n,p[7],h,c11,n,h,h, 1);
+    launch_matrix_addsub(p[3],h,p[5],h,c12,n,h,h, 1);
+    launch_matrix_addsub(p[2],h,p[4],h,c21,n,h,h, 1);
+    launch_matrix_addsub(p[1],h,p[2],h,c22,n,h,h,-1);
+    launch_matrix_addsub(c22,n,p[3],h,c22,n,h,h, 1);
+    launch_matrix_addsub(c22,n,p[6],h,c22,n,h,h, 1);
+    cudaFree(pool);
+}
 
 # Step 18 - csr_spmm_kernel (not yet solved)
 # TODO: implement
