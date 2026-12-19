@@ -424,8 +424,32 @@ void launch_gemv(const float* A, const float* x, float* y, int M, int K) {
     if (M > 0) gemv_kernel<<<(M+3)/4,128>>>(A,x,y,M,K);
 }
 
-# Step 15 - matmul_bias_relu_kernel (not yet solved)
-# TODO: implement
+# Step 15 - matmul_bias_relu_kernel
+#include <cuda_runtime.h>
+
+constexpr int TILE_EPI = 16;
+
+__global__ void matmul_bias_relu_kernel(const float* A, const float* B, const float* bias, float* C, int M, int N, int K) {
+    constexpr int T = TILE_EPI;
+    __shared__ float As[T][T], Bs[T][T];
+    int x=threadIdx.x, y=threadIdx.y;
+    int m=blockIdx.y*T+y, n=blockIdx.x*T+x;
+    float acc=0.f;
+    for (int k=0; k<K; k+=T) {
+        As[y][x] = m<M && k+x<K ? A[m*K+k+x] : 0.f;
+        Bs[y][x] = k+y<K && n<N ? B[(k+y)*N+n] : 0.f;
+        __syncthreads();
+        #pragma unroll
+        for(int j=0; j<T; ++j) acc += As[y][j]*Bs[j][x];
+        __syncthreads();
+    }
+    if(m<M && n<N) C[m*N+n]=fmaxf(0.f,acc+bias[n]);
+}
+
+void launch_matmul_bias_relu(const float* A, const float* B, const float* bias, float* C, int M, int N, int K) {
+    dim3 grid((N+15)/16, (M+15)/16);
+    matmul_bias_relu_kernel<<<grid, dim3(16,16)>>>(A,B,bias,C,M,N,K);
+}
 
 # Step 16 - matrix_addsub_kernel (not yet solved)
 # TODO: implement
